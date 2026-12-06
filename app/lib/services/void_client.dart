@@ -320,6 +320,15 @@ class VoidClient extends ChangeNotifier {
     return data;
   }
 
+  Future<void> deletePath(String targetPath) async {
+    await _requestJson(
+      'POST',
+      '/api/delete',
+      body: {'path': targetPath},
+    );
+    filesDirty = true;
+  }
+
   Future<String> restoreBackup(String filePath, String backupId) async {
     final data = await _requestJson(
       'POST',
