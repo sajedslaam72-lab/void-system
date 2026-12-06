@@ -1,3 +1,4 @@
+
 class LogEntry {
   final int id;
   final String time;
@@ -32,6 +33,7 @@ class ProjectFile {
   final String name;
   final String dir;
   final String ext;
+  final bool isDir;
   final String groupType;
   final String category;
   final String sizeKB;
@@ -44,6 +46,7 @@ class ProjectFile {
     required this.name,
     required this.dir,
     required this.ext,
+    required this.isDir,
     required this.groupType,
     required this.category,
     required this.sizeKB,
@@ -58,6 +61,7 @@ class ProjectFile {
       name: (json['name'] ?? '').toString(),
       dir: (json['dir'] ?? '').toString(),
       ext: (json['ext'] ?? '').toString(),
+      isDir: json['isDir'] == true,
       groupType: (json['groupType'] ?? 'system').toString(),
       category: (json['category'] ?? 'ملفات نظام').toString(),
       sizeKB: (json['sizeKB'] ?? '0').toString(),
