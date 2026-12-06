@@ -10,7 +10,7 @@ void main() {
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
-    systemNavigationBarColor: Color(0xFF04060B),
+    systemNavigationBarColor: Color(0xFF03050A),
     systemNavigationBarIconBrightness: Brightness.light,
   ));
   runApp(const VoidSystemApp());
@@ -26,7 +26,7 @@ class VoidSystemApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF04060B),
+        scaffoldBackgroundColor: const Color(0xFF03050A),
         colorScheme: const ColorScheme.dark(
           primary: Color(0xFF38BDF8),
           secondary: Color(0xFFDC2626),
@@ -241,22 +241,116 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return base;
   }
 
-  Future<void> _openFileTab(String filePath) async {
-    final existing = _openTabs.where((t) => t.path == filePath).toList();
-    setState(() => _tabIndex = 2);
+  Future<void> _confirmAndDelete(String targetPath, {bool isDir = false}) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF0E1628),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: const Color(0xFFF87171).withAlpha(130)),
+          ),
+          title: Text(isDir ? '🗑️ حذف المجلد نهائياً' : '🗑️ حذف الملف نهائياً'),
+          content: Text(
+            isDir
+                ? 'هل أنت متأكد من حذف المجلد "$targetPath" وكل الملفات اللي جواه نهائياً؟'
+                : 'هل أنت متأكد من حذف "$targetPath" نهائياً؟',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حذف نهائي'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _client.deletePath(targetPath);
+      _openTabs.removeWhere((t) => t.path == targetPath || t.path.startsWith('$targetPath/'));
+      if (!_openTabs.any((t) => t.path == _activeTabPath)) {
+        if (_openTabs.isEmpty) {
+          _activeTabPath = '';
+          _syncingProgrammatic = true;
+          _codeCtrl.clear();
+          _syncingProgrammatic = false;
+        } else {
+          _switchToTab(_openTabs.first.path);
+        }
+      }
+      await _client.fetchFiles(force: true);
+      _toast('🗑️ تم حذف $targetPath بنجاح', color: const Color(0xFFFBBF24));
+    } catch (e) {
+      _toast('❌ فشل الحذف: $e', color: const Color(0xFFF87171));
+    }
+  }
+
+  Future<void> _showBinaryInfoDialog(String filePath, String sizeKB, {bool isDir = false}) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF0E1628),
+          title: Text(isDir ? '📁 مجلد' : '📦 ملف وسائط / ثنائي'),
+          content: Text(
+            isDir
+                ? 'المسار: $filePath\nده مجلد نظام ومش بيتفتح في محرر الأكواد، تقدر تحذفه لو حابب.'
+                : 'المسار: $filePath\nالحجم: $sizeKB KB\nده ملف صورة أو كاش أو بيانات ثنائية ومش نص برمجي.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _confirmAndDelete(filePath, isDir: isDir);
+              },
+              child: const Text('🗑️ حذف'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openFileTab(ProjectFile item) async {
+    if (item.isDir) {
+      await _showBinaryInfoDialog(item.path, item.sizeKB, isDir: true);
+      return;
+    }
+
+    final existing = _openTabs.where((t) => t.path == item.path).toList();
     if (existing.isNotEmpty) {
-      _switchToTab(filePath);
+      setState(() => _tabIndex = 2);
+      _switchToTab(item.path);
       return;
     }
 
     try {
-      final data = await _client.fetchFileContent(filePath);
+      final data = await _client.fetchFileContent(item.path);
+      if (data['isBinary'] == true) {
+        await _showBinaryInfoDialog(
+          (data['path'] ?? item.path).toString(),
+          (data['sizeKB'] ?? item.sizeKB).toString(),
+          isDir: data['isDir'] == true,
+        );
+        return;
+      }
+
+      setState(() => _tabIndex = 2);
       final content = (data['content'] ?? '').toString();
       final backups = (data['backups'] as List<dynamic>? ?? [])
           .map((e) => BackupItem.fromJson(e as Map<String, dynamic>))
           .toList();
       final tab = EditorTab(
-        path: (data['path'] ?? filePath).toString(),
+        path: (data['path'] ?? item.path).toString(),
         content: content,
         savedContent: content,
         backups: backups,
@@ -482,21 +576,21 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
               borderRadius: BorderRadius.circular(16),
               side: BorderSide(color: const Color(0xFF38BDF8).withAlpha(90)),
             ),
-            title: const Text('✨ إضافة أمر جديد بقالب جاهز', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            title: const Text('✨ إضافة ملف أو أمر جديد', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('اسم الأمر (مثال: ping2 أو اختبار)', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+                  const Text('اسم الأمر (أو الملف)', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
                   const SizedBox(height: 6),
                   TextField(
                     controller: nameCtrl,
                     textDirection: TextDirection.ltr,
                     decoration: _inputDec('ping2'),
                     onChanged: (v) {
-                      final slug = v.trim().replaceAll(RegExp(r'[^\w\u0600-\u06FF_-]'), '');
-                      pathCtrl.text = slug.isEmpty ? 'plugins/' : 'plugins/$slug.js';
+                      final slug = v.trim().replaceAll(RegExp(r'[^\w\u0600-\u06FF._-]'), '');
+                      pathCtrl.text = slug.isEmpty ? 'plugins/' : (slug.contains('.') ? slug : 'plugins/$slug.js');
                     },
                   ),
                   const SizedBox(height: 12),
@@ -531,9 +625,12 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                   try {
                     final created = await _client.createCommand(cmd, p);
                     if (ctx.mounted) Navigator.pop(ctx);
-                    _toast('✨ تم إنشاء الأمر $created', color: const Color(0xFF34D399));
+                    _toast('✨ تم إنشاء $created', color: const Color(0xFF34D399));
                     await _client.fetchFiles(force: true);
-                    await _openFileTab(created);
+                    final match = _client.files.where((f) => f.path == created).toList();
+                    if (match.isNotEmpty) {
+                      await _openFileTab(match.first);
+                    }
                   } catch (e) {
                     setDlg(() => errMsg = '$e');
                   }
@@ -637,18 +734,18 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
 
   InputDecoration _inputDec(String hint) => InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
         isDense: true,
         filled: true,
-        fillColor: const Color(0xFF131C31),
+        fillColor: const Color(0x8810182C),
         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: Colors.white.withAlpha(30)),
+          borderSide: BorderSide(color: Colors.white.withAlpha(38)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: Colors.white.withAlpha(30)),
+          borderSide: BorderSide(color: Colors.white.withAlpha(38)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
@@ -721,9 +818,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xCC0D1322),
+        color: const Color(0x8C0A0F1E),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withAlpha(28)),
+        border: Border.all(color: Colors.white.withAlpha(35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -749,9 +846,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFDC2626).withAlpha(45),
+                  color: const Color(0xFFDC2626).withAlpha(65),
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: const Color(0xFFDC2626).withAlpha(110)),
+                  border: Border.all(color: const Color(0xFFDC2626).withAlpha(140)),
                 ),
                 child: const Text('WS PRO', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFFCA5A5))),
               ),
@@ -762,9 +859,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF131C31),
+                    color: const Color(0x99131C31),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: pingColor.withAlpha(110)),
+                    border: Border.all(color: pingColor.withAlpha(130)),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -802,7 +899,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                 const SizedBox(width: 5),
                 _actionBtn('🔄 ريستارت', const Color(0xFFFBBF24), () => _client.sendBotAction('restart')),
                 const SizedBox(width: 5),
-                _actionBtn('+ أمر جديد', const Color(0xFF34D399), _showNewCommandDialog),
+                _actionBtn('+ جديد', const Color(0xFF34D399), _showNewCommandDialog),
               ],
             ),
           ),
@@ -815,9 +912,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: c.withAlpha(28),
+        color: c.withAlpha(42),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: c.withAlpha(95)),
+        border: Border.all(color: c.withAlpha(115)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -836,11 +933,11 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF131C31),
+        color: const Color(0x99131C31),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white.withAlpha(22)),
+        border: Border.all(color: Colors.white.withAlpha(28)),
       ),
-      child: Text('$icon $val', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFE2E8F0))),
+      child: Text('$icon $val', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFF1F5F9))),
     );
   }
 
@@ -853,9 +950,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: c.withAlpha(32),
+            color: c.withAlpha(42),
             borderRadius: BorderRadius.circular(9),
-            border: Border.all(color: c.withAlpha(110)),
+            border: Border.all(color: c.withAlpha(135)),
           ),
           child: Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: c)),
         ),
@@ -884,9 +981,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: _splitMode ? const Color(0xFF818CF8).withAlpha(38) : const Color(0xBB0D1322),
+                color: _splitMode ? const Color(0x66818CF8) : const Color(0x880A0F1E),
                 borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: _splitMode ? const Color(0xFF818CF8) : Colors.white.withAlpha(25)),
+                border: Border.all(color: _splitMode ? const Color(0xFF818CF8) : Colors.white.withAlpha(32)),
               ),
               child: const Text('◫ تقسيم', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
             ),
@@ -912,10 +1009,10 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFF38BDF8).withAlpha(36) : const Color(0xBB0D1322),
+          color: active ? const Color(0x5538BDF8) : const Color(0x880A0F1E),
           borderRadius: BorderRadius.circular(11),
           border: Border.all(
-            color: active ? const Color(0xFF38BDF8).withAlpha(140) : Colors.white.withAlpha(24),
+            color: active ? const Color(0xFF38BDF8).withAlpha(170) : Colors.white.withAlpha(32),
           ),
         ),
         child: Row(
@@ -928,7 +1025,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
-                  color: active ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
+                  color: active ? const Color(0xFF7DD3FC) : const Color(0xFFCBD5E1),
                 ),
               ),
             ),
@@ -937,7 +1034,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
-                  color: badgeColor.withAlpha(55),
+                  color: badgeColor.withAlpha(65),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
@@ -971,9 +1068,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xBF0A0F1D),
+        color: const Color(0x66060A14),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withAlpha(24)),
+        border: Border.all(color: Colors.white.withAlpha(32)),
       ),
       child: Column(
         children: [
@@ -1050,9 +1147,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                color: const Color(0xCC04070E),
+                color: const Color(0x6B03050A),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withAlpha(20)),
+                border: Border.all(color: Colors.white.withAlpha(28)),
               ),
               child: Stack(
                 children: [
@@ -1065,7 +1162,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                               ? 'لا توجد سجلات مطابقة حالياً...'
                               : (_client.lastError ?? 'اضغط على زر الإعدادات بالأعلى لضبط عنوان السيرفر'),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                       ),
                     )
@@ -1081,20 +1178,20 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                         final Color bg;
                         final Color border;
                         if (l.level == 'error') {
-                          fg = const Color(0xFFF87171);
-                          bg = const Color(0x18F87171);
-                          border = const Color(0xBBF87171);
+                          fg = const Color(0xFFFCA5A5);
+                          bg = const Color(0x30F87171);
+                          border = const Color(0xCCF87171);
                         } else if (l.level == 'warn') {
-                          fg = const Color(0xFFFBBF24);
-                          bg = const Color(0x14FBBF24);
-                          border = const Color(0xAAFBBF24);
+                          fg = const Color(0xFFFDE68A);
+                          bg = const Color(0x28FBBF24);
+                          border = const Color(0xCCFBBF24);
                         } else if (l.level == 'success') {
-                          fg = const Color(0xFF34D399);
-                          bg = const Color(0x1234D399);
-                          border = const Color(0x9934D399);
+                          fg = const Color(0xFF6EE7B7);
+                          bg = const Color(0x2634D399);
+                          border = const Color(0xCC34D399);
                         } else {
-                          fg = const Color(0xFFE2E8F0);
-                          bg = Colors.transparent;
+                          fg = const Color(0xFFF8FAFC);
+                          bg = const Color(0x28050810);
                           border = Colors.transparent;
                         }
                         return Container(
@@ -1115,7 +1212,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                                 style: const TextStyle(
                                   fontFamily: 'monospace',
                                   fontSize: 10.5,
-                                  color: Color(0xFF64748B),
+                                  color: Color(0xFF94A3B8),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -1127,6 +1224,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                                     fontSize: 12,
                                     height: 1.45,
                                     color: fg,
+                                    shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
                                   ),
                                 ),
                               ),
@@ -1168,10 +1266,10 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFF38BDF8).withAlpha(38) : const Color(0xFF131C31),
+          color: active ? const Color(0x5538BDF8) : const Color(0x8810182C),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: active ? const Color(0xFF38BDF8) : Colors.white.withAlpha(24),
+            color: active ? const Color(0xFF38BDF8) : Colors.white.withAlpha(32),
           ),
         ),
         child: Row(
@@ -1182,14 +1280,14 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
-                color: active ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
+                color: active ? const Color(0xFF7DD3FC) : const Color(0xFFE2E8F0),
               ),
             ),
             const SizedBox(width: 5),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
               decoration: BoxDecoration(
-                color: Colors.white.withAlpha(20),
+                color: Colors.white.withAlpha(24),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text('$count', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
@@ -1207,10 +1305,10 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFF38BDF8).withAlpha(35) : const Color(0xFF131C31),
+          color: active ? const Color(0x5538BDF8) : const Color(0x8810182C),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: active ? const Color(0xFF38BDF8).withAlpha(140) : Colors.white.withAlpha(24),
+            color: active ? const Color(0xFF38BDF8).withAlpha(170) : Colors.white.withAlpha(32),
           ),
         ),
         child: Text(
@@ -1218,7 +1316,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
-            color: active ? const Color(0xFF38BDF8) : const Color(0xFFE2E8F0),
+            color: active ? const Color(0xFF7DD3FC) : const Color(0xFFF1F5F9),
           ),
         ),
       ),
@@ -1239,9 +1337,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xBF0A0F1D),
+        color: const Color(0x66060A14),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withAlpha(24)),
+        border: Border.all(color: Colors.white.withAlpha(32)),
       ),
       child: Column(
         children: [
@@ -1250,17 +1348,17 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
               Expanded(
                 child: TextField(
                   controller: _fileSearchCtrl,
-                  decoration: _inputDec('ابحث باسم ملف، مجلد، أو أمر...'),
+                  decoration: _inputDec('ابحث باسم ملف، مجلد، session، أو أمر...'),
                   onChanged: (v) => setState(() => _fileSearch = v.trim()),
                 ),
               ),
               const SizedBox(width: 6),
               IconButton(
-                style: IconButton.styleFrom(backgroundColor: const Color(0xFF131C31)),
+                style: IconButton.styleFrom(backgroundColor: const Color(0x99131C31)),
                 onPressed: () async {
                   try {
                     await _client.fetchFiles(force: true);
-                    _toast('🔄 تم تحديث الملفات');
+                    _toast('🔄 تم تحديث كل الملفات');
                   } catch (e) {
                     _toast('❌ $e', color: const Color(0xFFF87171));
                   }
@@ -1278,9 +1376,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF131C31),
+                    color: const Color(0x8810182C),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.white.withAlpha(26)),
+                    border: Border.all(color: Colors.white.withAlpha(32)),
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
@@ -1289,9 +1387,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                       dropdownColor: const Color(0xFF0E1628),
                       style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w700),
                       items: const [
-                        DropdownMenuItem(value: 'ALL', child: Text('كل الأقسام')),
+                        DropdownMenuItem(value: 'ALL', child: Text('كل الملفات والمجلدات')),
                         DropdownMenuItem(value: 'command', child: Text('أوامر البوت فقط')),
-                        DropdownMenuItem(value: 'system', child: Text('ملفات النظام والأدوات')),
+                        DropdownMenuItem(value: 'system', child: Text('النظام والجلسات والكاش')),
                       ],
                       onChanged: (v) => setState(() => _typeFilter = v ?? 'ALL'),
                     ),
@@ -1308,7 +1406,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
           Expanded(
             child: filtered.isEmpty
                 ? const Center(
-                    child: Text('لا توجد ملفات مطابقة.', style: TextStyle(color: Color(0xFF94A3B8))),
+                    child: Text('لا توجد ملفات مطابقة.', style: TextStyle(color: Color(0xFFCBD5E1))),
                   )
                 : (_treeMode ? _buildTreeFiles(filtered) : _buildCardsFiles(filtered)),
           ),
@@ -1341,10 +1439,10 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF131C31),
+                      color: const Color(0x99131C31),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text('${items.length} ملف', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                    child: Text('${items.length}', style: const TextStyle(fontSize: 11, color: Color(0xFFE2E8F0))),
                   ),
                 ],
               ),
@@ -1354,22 +1452,24 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
               runSpacing: 8,
               children: items.map((item) {
                 final isOpen = _openTabs.any((t) => t.path == item.path);
-                final icon = item.ext == '.json'
-                    ? '🧩'
-                    : ((item.ext == '.md' || item.ext == '.txt')
-                        ? '📄'
-                        : (item.commands.isNotEmpty ? '⚡' : '⚙️'));
+                final icon = item.isDir
+                    ? '📁'
+                    : (item.ext == '.json'
+                        ? '🧩'
+                        : ((item.ext == '.md' || item.ext == '.txt')
+                            ? '📄'
+                            : (item.commands.isNotEmpty ? '⚡' : '⚙️')));
                 return InkWell(
-                  onTap: () => _openFileTab(item.path),
+                  onTap: () => _openFileTab(item),
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
                     width: 240,
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xD8131C31),
+                      color: const Color(0x8810182C),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: isOpen ? const Color(0xFF34D399) : Colors.white.withAlpha(24),
+                        color: isOpen ? const Color(0xFF34D399) : Colors.white.withAlpha(32),
                       ),
                     ),
                     child: Column(
@@ -1378,7 +1478,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                         Row(
                           children: [
                             Text(icon, style: const TextStyle(fontSize: 18)),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -1398,19 +1498,30 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 4),
+                            InkWell(
+                              onTap: () => _confirmAndDelete(item.path, isDir: item.isDir),
+                              borderRadius: BorderRadius.circular(8),
+                              child: const Padding(
+                                padding: EdgeInsets.all(4),
+                                child: Icon(Icons.delete_outline, size: 17, color: Color(0xFFF87171)),
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          '${item.sizeKB} KB${item.backupsCount > 0 ? " • ${item.backupsCount} نسخ" : ""}',
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                          item.isDir
+                              ? 'مجلد'
+                              : '${item.sizeKB} KB${item.backupsCount > 0 ? " • ${item.backupsCount} نسخ" : ""}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
                         ),
                         const SizedBox(height: 6),
                         Wrap(
                           spacing: 4,
                           runSpacing: 4,
                           children: item.commands.isEmpty
-                              ? [_badge('ملف نظام', sys: true)]
+                              ? [_badge(item.isDir ? 'مجلد' : 'ملف نظام', sys: true)]
                               : [
                                   ...item.commands.take(4).map((c) => _badge(c)),
                                   if (item.commands.length > 4)
@@ -1435,9 +1546,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: c.withAlpha(28),
+        color: c.withAlpha(36),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: c.withAlpha(75)),
+        border: Border.all(color: c.withAlpha(90)),
       ),
       child: Text(text, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: c)),
     );
@@ -1447,16 +1558,17 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     final sorted = [...filtered]..sort((a, b) => a.path.compareTo(b.path));
     final Map<String, List<ProjectFile>> byFolder = {};
     for (final f in sorted) {
-      final folder = f.dir.isEmpty ? './' : f.dir;
-      byFolder.putIfAbsent(folder, () => []).add(f);
+      final folder = f.isDir ? f.path : (f.dir.isEmpty ? './' : f.dir);
+      byFolder.putIfAbsent(folder, () => []);
+      if (!f.isDir) byFolder[folder]!.add(f);
     }
     final folders = byFolder.keys.toList()..sort();
 
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xCC060A14),
+        color: const Color(0x7804070E),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withAlpha(22)),
+        border: Border.all(color: Colors.white.withAlpha(28)),
       ),
       child: Directionality(
         textDirection: TextDirection.ltr,
@@ -1467,6 +1579,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
             final folder = folders[i];
             final items = byFolder[folder]!;
             final collapsed = _collapsedFolders.contains(folder);
+            final canDeleteFolder = folder != './';
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1482,9 +1595,21 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                       children: [
                         Text(collapsed ? '▶' : '▼', style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
                         const SizedBox(width: 6),
-                        Text('📁 $folder', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                        const Spacer(),
-                        Text('${items.length}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                        Expanded(
+                          child: Text(
+                            '📁 $folder',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                          ),
+                        ),
+                        Text('${items.length}', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                        if (canDeleteFolder) ...[
+                          const SizedBox(width: 8),
+                          InkWell(
+                            onTap: () => _confirmAndDelete(folder, isDir: true),
+                            child: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFF87171)),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1493,13 +1618,13 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                   ...items.map((f) {
                     final isOpen = _openTabs.any((t) => t.path == f.path);
                     return InkWell(
-                      onTap: () => _openFileTab(f.path),
+                      onTap: () => _openFileTab(f),
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
                         margin: const EdgeInsets.only(left: 16, bottom: 2),
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                         decoration: BoxDecoration(
-                          color: isOpen ? const Color(0xFF34D399).withAlpha(25) : Colors.transparent,
+                          color: isOpen ? const Color(0x3334D399) : Colors.transparent,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Row(
@@ -1513,7 +1638,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                                 style: TextStyle(
                                   fontFamily: 'monospace',
                                   fontSize: 12.5,
-                                  color: isOpen ? const Color(0xFF34D399) : const Color(0xFFE2E8F0),
+                                  color: isOpen ? const Color(0xFF34D399) : const Color(0xFFF1F5F9),
                                 ),
                               ),
                             ),
@@ -1521,7 +1646,12 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                               _badge(f.commands.first),
                               const SizedBox(width: 6),
                             ],
-                            Text('${f.sizeKB} KB', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                            Text('${f.sizeKB} KB', style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8))),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              onTap: () => _confirmAndDelete(f.path, isDir: false),
+                              child: const Icon(Icons.delete_outline, size: 16, color: Color(0xFFF87171)),
+                            ),
                           ],
                         ),
                       ),
@@ -1543,9 +1673,9 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xBF0A0F1D),
+        color: const Color(0x66060A14),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withAlpha(24)),
+        border: Border.all(color: Colors.white.withAlpha(32)),
       ),
       child: Column(
         children: [
@@ -1565,10 +1695,10 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
-                        color: active ? const Color(0xFF38BDF8).withAlpha(35) : const Color(0xFF131C31),
+                        color: active ? const Color(0x5538BDF8) : const Color(0x8810182C),
                         borderRadius: BorderRadius.circular(9),
                         border: Border.all(
-                          color: active ? const Color(0xFF38BDF8) : Colors.white.withAlpha(24),
+                          color: active ? const Color(0xFF38BDF8) : Colors.white.withAlpha(30),
                         ),
                       ),
                       child: Row(
@@ -1585,7 +1715,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                           const SizedBox(width: 6),
                           InkWell(
                             onTap: () => _closeTab(t.path),
-                            child: const Icon(Icons.close, size: 15, color: Color(0xFF94A3B8)),
+                            child: const Icon(Icons.close, size: 15, color: Color(0xFFCBD5E1)),
                           ),
                         ],
                       ),
@@ -1602,7 +1732,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                   children: [
                     const Text('📝', style: TextStyle(fontSize: 34)),
                     const SizedBox(height: 8),
-                    const Text('مفيش ملفات مفتوحة حالياً في المحرر.', style: TextStyle(color: Color(0xFF94A3B8))),
+                    const Text('مفيش ملفات مفتوحة حالياً في المحرر.', style: TextStyle(color: Color(0xFFE2E8F0))),
                     const SizedBox(height: 12),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
@@ -1628,14 +1758,16 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                   _actionBtn('🔍 بحث/استبدال', const Color(0xFFE2E8F0), () => setState(() => _showFindBar = !_showFindBar)),
                   const SizedBox(width: 5),
                   _actionBtn('✏️ تغيير الاسم', const Color(0xFFE2E8F0), () => setState(() => _showRenameRow = !_showRenameRow)),
+                  const SizedBox(width: 5),
+                  _actionBtn('🗑️ حذف الملف', const Color(0xFFF87171), () => _confirmAndDelete(tab.path)),
                   const SizedBox(width: 6),
                   if (tab.backups.isNotEmpty) ...[
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF131C31),
+                        color: const Color(0x8810182C),
                         borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: Colors.white.withAlpha(24)),
+                        border: Border.all(color: Colors.white.withAlpha(30)),
                       ),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<String>(
@@ -1696,7 +1828,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                       const SizedBox(width: 6),
                       Text(
                         _findMatches.isEmpty ? '0/0' : '${_findIndex + 1}/${_findMatches.length}',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                        style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
                       ),
                       IconButton(
                         onPressed: () => _jumpToMatch(_findIndex - 1),
@@ -1731,24 +1863,24 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xCC04070E),
+                  color: const Color(0x7803050A),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withAlpha(24)),
+                  border: Border.all(color: Colors.white.withAlpha(30)),
                 ),
                 child: Column(
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0A101D),
+                        color: const Color(0x990A101D),
                         borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                        border: Border(bottom: BorderSide(color: Colors.white.withAlpha(20))),
+                        border: Border(bottom: BorderSide(color: Colors.white.withAlpha(24))),
                       ),
                       child: Row(
                         children: [
                           Text(
                             'الأسطر: $linesCount • ',
-                            style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                            style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
                           ),
                           Text(
                             tab.isDirty ? '● غير محفوظ' : '✓ محفوظ',
@@ -1780,7 +1912,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                           children: [
                             Container(
                               width: 44,
-                              color: const Color(0xFF070C16),
+                              color: const Color(0x77070C16),
                               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                               child: SingleChildScrollView(
                                 controller: _lineNumScroll,
@@ -1792,7 +1924,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                                     fontFamily: 'monospace',
                                     fontSize: tab.fontSize,
                                     height: 1.55,
-                                    color: const Color(0xFF475569),
+                                    color: const Color(0xFF64748B),
                                   ),
                                 ),
                               ),
@@ -1817,7 +1949,8 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                                         fontFamily: 'monospace',
                                         fontSize: tab.fontSize,
                                         height: 1.55,
-                                        color: const Color(0xFFE2E8F0),
+                                        color: const Color(0xFFF8FAFC),
+                                        shadows: const [Shadow(color: Colors.black, blurRadius: 3)],
                                       ),
                                       decoration: const InputDecoration(
                                         border: InputBorder.none,
@@ -1842,7 +1975,7 @@ class _VoidHomePageState extends State<VoidHomePage> with WidgetsBindingObserver
                 width: double.infinity,
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF070C16),
+                  color: const Color(0xAA070C16),
                   borderRadius: BorderRadius.circular(9),
                   border: Border.all(
                     color: _editorFeedbackError
