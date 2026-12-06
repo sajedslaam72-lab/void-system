@@ -8,8 +8,8 @@ class VoidBackground extends StatelessWidget {
   const VoidBackground({
     super.key,
     required this.child,
-    this.imageOpacity = 0.28,
-    this.scrimOpacity = 0.72,
+    this.imageOpacity = 0.88,
+    this.scrimOpacity = 0.22,
   });
 
   @override
@@ -17,16 +17,16 @@ class VoidBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        const ColoredBox(color: Color(0xFF04060B)),
+        const ColoredBox(color: Color(0xFF03050A)),
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: RadialGradient(
-              center: const Alignment(0, -0.1),
-              radius: 0.95,
+              center: const Alignment(0, 0),
+              radius: 1.0,
               colors: [
-                const Color(0xFF991B1B).withAlpha(58),
+                const Color(0xFF991B1B).withAlpha(90),
                 const Color(0xFF0A0F1E).withAlpha(180),
-                const Color(0xFF04060B),
+                const Color(0xFF03050A),
               ],
             ),
           ),
@@ -34,11 +34,12 @@ class VoidBackground extends StatelessWidget {
         IgnorePointer(
           child: Center(
             child: Padding(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(10),
               child: Opacity(
                 opacity: imageOpacity,
                 child: Image.asset(
                   'assets/images/void_bg.png',
+                  width: double.infinity,
                   fit: BoxFit.contain,
                   filterQuality: FilterQuality.high,
                   errorBuilder: (_, __, ___) => const SizedBox.shrink(),
@@ -49,7 +50,7 @@ class VoidBackground extends StatelessWidget {
         ),
         IgnorePointer(
           child: ColoredBox(
-            color: Color.fromRGBO(4, 6, 11, scrimOpacity),
+            color: Color.fromRGBO(3, 5, 10, scrimOpacity),
           ),
         ),
         child,
